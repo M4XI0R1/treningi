@@ -1,5 +1,5 @@
 import * as db from './db';
-import { DEFAULT_SETTINGS, defaultPlans } from './defaults';
+import { DEFAULT_SETTINGS, buildPreset, defaultPlans, type Preset } from './defaults';
 import {
   MUSCLES,
   type AppData,
@@ -30,6 +30,7 @@ export const LIMITS = {
   reps: 100,
   rir: 10,
   sets: 20,
+  rirTarget: 30,
   bodyweight: 400,
 };
 
@@ -179,6 +180,17 @@ export function saveCatalog() {
   );
 }
 
+/**
+ * Zastępuje listę treningów w planie gotowym zestawem. Historia zostaje;
+ * ćwiczenia o tej samej nazwie co w katalogu zachowują swoje wyniki.
+ */
+export async function applyPreset(preset: Preset) {
+  const result = buildPreset(preset, state.exercises, exerciseByName);
+  state.plans = result.plans;
+  await saveCatalog();
+  return result;
+}
+
 export function saveSettings() {
   return guard(db.kvSet('settings', state.settings));
 }
@@ -292,8 +304,11 @@ export function parseImport(text: string): AppData {
           sets: int(pe.sets, 1, LIMITS.sets, 3),
           repsMin: int(pe.repsMin, 1, LIMITS.reps, 8),
           repsMax: int(pe.repsMax, 1, LIMITS.reps, 12),
+          rir: optStr(pe.rir, LIMITS.rirTarget),
+          rest: optInt(pe.rest, 15, 900),
         };
       }),
+      note: optStr(plan.note, LIMITS.note),
     };
   });
 
@@ -316,6 +331,8 @@ export function parseImport(text: string): AppData {
           id: we.id,
           exerciseId: exRef(we.exerciseId, `trening z ${new Date(wo.startedAt).toLocaleDateString('pl-PL')}`),
           target: isStr(we.target) ? we.target : undefined,
+          rir: optStr(we.rir, LIMITS.rirTarget),
+          rest: optInt(we.rest, 15, 900),
           sets: we.sets.map((s) => {
             if (!isObj(s) || !isStr(s.id)) fail(`seria w treningu #${i + 1}`);
             return {
@@ -374,6 +391,12 @@ function isNum(v: unknown): v is number {
 }
 function int(v: unknown, min: number, max: number, fallback: number) {
   return isNum(v) && Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+}
+function optStr(v: unknown, max: number) {
+  return isStr(v) && v.trim() ? v.trim().slice(0, max) : undefined;
+}
+function optInt(v: unknown, min: number, max: number) {
+  return isNum(v) && Number.isInteger(v) && v >= min && v <= max ? v : undefined;
 }
 function optNum(v: unknown, min: number, max: number) {
   return isNum(v) && v >= min && v <= max ? v : null;

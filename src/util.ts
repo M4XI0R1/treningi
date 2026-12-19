@@ -246,3 +246,8 @@ export function debounce<T extends (...args: never[]) => void>(fn: T, ms: number
 }
 
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** „RIR 2/2/1 · przerwa 3:00” pod nazwą ćwiczenia. */
+export function goalLine(rir: string | undefined, rest: number | undefined): string {
+  return [rir && `RIR ${rir}`, rest && `przerwa ${fmtClock(rest)}`].filter(Boolean).join(' · ');
+}

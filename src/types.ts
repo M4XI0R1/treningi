@@ -25,12 +25,18 @@ export interface PlanExercise {
   sets: number;
   repsMin: number;
   repsMax: number;
+  /** Docelowy RIR kolejnych serii, np. „2/2/1” albo „2/1/0–1”. */
+  rir?: string;
+  /** Przerwa po serii tego ćwiczenia w sekundach (zamiast ogólnej z ustawień). */
+  rest?: number;
 }
 
 export interface Plan {
   id: string;
   name: string;
   exercises: PlanExercise[];
+  /** Wskazówki do planu (tempo, progresja), pokazywane przed startem. */
+  note?: string;
 }
 
 export interface SetEntry {
@@ -47,6 +53,10 @@ export interface WorkoutExercise {
   exerciseId: string;
   /** Cel z planu, np. „4 × 5–8”; tylko do wyświetlania. */
   target?: string;
+  /** Docelowy RIR serii z planu, np. „2/2/1”. */
+  rir?: string;
+  /** Przerwa dla tego ćwiczenia w sekundach. */
+  rest?: number;
   sets: SetEntry[];
 }
 
