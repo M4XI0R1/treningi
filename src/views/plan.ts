@@ -1,9 +1,10 @@
 import { app } from '../app';
-import { REST_OPTIONS } from '../defaults';
+import { PRESETS, REST_OPTIONS, type Preset } from '../defaults';
 import { exerciseSetCount } from '../stats';
 import {
   ImportError,
   LIMITS,
+  applyPreset,
   cleanName,
   exerciseByName,
   exportFile,
@@ -21,7 +22,7 @@ import { catBadge, planCategory } from '../ui/category';
 import { applyTheme } from '../ui/theme';
 import { confirmSheet, openSheet } from '../ui/sheet';
 import { toast } from '../ui/toast';
-import { W, clamp, fmtClock, fmtDate, fmtKg, fmtNum, fmtRelDay, h, icon, parseNum, plural, uid } from '../util';
+import { W, clamp, fmtClock, fmtDate, fmtKg, fmtNum, fmtRelDay, goalLine, h, icon, parseNum, plural, uid } from '../util';
 
 declare const __BUILD__: string;
 
@@ -40,6 +41,7 @@ export function renderPlan(root: HTMLElement) {
       h('button', { class: 'btn btn-primary btn-sm', onclick: () => openEditor(null) }, icon('plus', 18), 'Nowy'),
     ),
     plansSection(),
+    presetsSection(),
     settingsSection(),
     backupSection(),
     aboutSection(),
@@ -88,7 +90,12 @@ function plansSection() {
                       h(
                         'li',
                         null,
-                        h('span', { class: 'plan-row-name-text' }, getExercise(pe.exerciseId).name),
+                        h(
+                          'span',
+                          { class: 'plan-row-name-text' },
+                          getExercise(pe.exerciseId).name,
+                          goalLine(pe.rir, pe.rest) && h('small', { class: 'row-goal num' }, goalLine(pe.rir, pe.rest)),
+                        ),
                         h(
                           'span',
                           { class: 'plan-row-target' },
@@ -111,6 +118,80 @@ function plansSection() {
   );
 }
 
+/** „2-1-0-1” / „2 / 1 / 0–1” → „2/1/0–1”. Pusty = brak celu. */
+function cleanRir(raw: string): string | undefined {
+  const parts = raw
+    .split('/')
+    .map((p) => p.trim().replace(/\s+/g, '').replace(/(\d)-(\d)/g, '$1–$2'))
+    .filter(Boolean);
+  return parts.length ? parts.join('/').slice(0, LIMITS.rirTarget) : undefined;
+}
+
+function restSelect(row: { rest: string }) {
+  const options = [...REST_OPTIONS];
+  const current = Number(row.rest);
+  if (row.rest && !options.includes(current)) options.push(current);
+  options.sort((a, b) => a - b);
+  const select = h(
+    'select',
+    {
+      class: 'input select',
+      'aria-label': 'Przerwa po serii',
+      onchange: (e: Event) => (row.rest = (e.target as HTMLSelectElement).value),
+    },
+    h('option', { value: '' }, `Domyślna (${fmtClock(state.settings.restSeconds)})`),
+    options.map((s) => h('option', { value: String(s) }, fmtClock(s))),
+  );
+  select.value = row.rest;
+  return select;
+}
+
+// =====================================================================
+// Gotowe plany
+// =====================================================================
+
+function presetsSection() {
+  return h(
+    'section',
+    { class: 'section' },
+    h('h2', { class: 'section-title' }, 'Gotowe plany'),
+    h(
+      'div',
+      { class: 'menu' },
+      PRESETS.map((p) =>
+        h(
+          'button',
+          { class: 'menu-item', onclick: () => loadPreset(p) },
+          icon('list', 20),
+          h('span', { class: 'menu-item-text' }, h('span', null, p.name), h('small', null, p.description)),
+          icon('chevron', 18),
+        ),
+      ),
+    ),
+    h('p', { class: 'footnote' }, 'Wczytanie zastępuje listę treningów. Historia, wykresy i rekordy zostają.'),
+  );
+}
+
+async function loadPreset(preset: Preset) {
+  const ok = await confirmSheet({
+    title: `Wczytać „${preset.name}”?`,
+    message: state.plans.length
+      ? `Obecne treningi w planie (${state.plans.length}) zostaną zastąpione. Historia zostaje, a ćwiczenia o tych samych nazwach zachowają wyniki.`
+      : 'Plan zostanie dodany. Historia zostaje.',
+    confirmLabel: 'Wczytaj plan',
+    danger: true,
+  });
+  if (!ok) return;
+  const { plans } = await applyPreset(preset);
+  const ids = new Set(plans.flatMap((p) => p.exercises.map((e) => e.exerciseId)));
+  const withHistory = [...ids].filter((id) => exerciseSetCount(id) > 0).length;
+  app.rerender();
+  toast(
+    `Wczytano ${plural(plans.length, W.workout)}${withHistory ? `, wyniki zachowane dla ${plural(withHistory, ['ćwiczenia', 'ćwiczeń', 'ćwiczeń'])}` : ''}.`,
+    { tone: 'success' },
+  );
+}
+
 interface RowDraft {
   key: string;
   exerciseId: string | null;
@@ -120,6 +201,10 @@ interface RowDraft {
   sets: string;
   repsMin: string;
   repsMax: string;
+  /** Docelowy RIR, np. „2/1/1”; pusty = brak. */
+  rir: string;
+  /** Przerwa w sekundach jako tekst; pusty = domyślna z ustawień. */
+  rest: string;
 }
 
 function openEditor(plan: Plan | null) {
@@ -136,10 +221,13 @@ function openEditor(plan: Plan | null) {
       sets: String(pe.sets),
       repsMin: String(pe.repsMin),
       repsMax: String(pe.repsMax),
+      rir: pe.rir ?? '',
+      rest: pe.rest ? String(pe.rest) : '',
     };
   });
-  const initial = JSON.stringify({ name, rows });
-  const dirty = () => JSON.stringify({ name, rows }) !== initial;
+  let note = plan?.note ?? '';
+  const initial = JSON.stringify({ name, rows, note });
+  const dirty = () => JSON.stringify({ name, rows, note }) !== initial;
   let showErrors = false;
 
   const datalist = h(
@@ -276,6 +364,28 @@ function openEditor(plan: Plan | null) {
       ),
       h(
         'div',
+        { class: 'grid-2 mt-12' },
+        h(
+          'label',
+          { class: 'field' },
+          h('span', { class: 'field-label' }, 'RIR serii'),
+          h('input', {
+            class: 'input input-num num',
+            type: 'text',
+            value: row.rir,
+            placeholder: 'np. 2/1/1',
+            maxlength: String(LIMITS.rirTarget),
+            autocomplete: 'off',
+            autocapitalize: 'off',
+            spellcheck: false,
+            'aria-label': 'Docelowy RIR kolejnych serii',
+            oninput: (e: Event) => (row.rir = (e.target as HTMLInputElement).value),
+          }),
+        ),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Przerwa'), restSelect(row)),
+      ),
+      h(
+        'div',
         { class: 'edit-row-actions' },
         h('button', { class: 'icon-btn', 'aria-label': 'Przesuń wyżej', disabled: i === 0, onclick: () => move(-1) }, icon('up', 20)),
         h('button', { class: 'icon-btn', 'aria-label': 'Przesuń niżej', disabled: i === rows.length - 1, onclick: () => move(1) }, icon('down', 20)),
@@ -337,13 +447,17 @@ function openEditor(plan: Plan | null) {
         sets: clamp(Math.round(parseNum(row.sets) ?? 3), 1, LIMITS.sets),
         repsMin: lo,
         repsMax: hi,
+        rir: cleanRir(row.rir),
+        rest: row.rest ? clamp(Math.round(Number(row.rest)), 15, 900) : undefined,
       };
     });
+    const cleanNote = note.trim().slice(0, LIMITS.note) || undefined;
     if (plan) {
       plan.name = planName;
       plan.exercises = exercises;
+      plan.note = cleanNote;
     } else {
-      state.plans.push({ id: uid(), name: planName, exercises });
+      state.plans.push({ id: uid(), name: planName, exercises, note: cleanNote });
     }
     void saveCatalog();
     sheet.close();
@@ -408,6 +522,8 @@ function openEditor(plan: Plan | null) {
               sets: '3',
               repsMin: '8',
               repsMax: '12',
+              rir: '',
+              rest: '',
             });
             renderRows();
             const inputs = rowsBox.querySelectorAll<HTMLInputElement>('.edit-row-top input');
@@ -416,6 +532,19 @@ function openEditor(plan: Plan | null) {
         },
         icon('plus', 20),
         'Dodaj ćwiczenie',
+      ),
+      h(
+        'label',
+        { class: 'field mt-16' },
+        h('span', { class: 'field-label' }, 'Wskazówki do treningu'),
+        h('textarea', {
+          class: 'input textarea',
+          rows: 3,
+          value: note,
+          maxlength: String(LIMITS.note),
+          placeholder: 'Np. tempo, progresja, ustawienia maszyn',
+          oninput: (e: Event) => (note = (e.target as HTMLTextAreaElement).value),
+        }),
       ),
       plan &&
         h(

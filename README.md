@@ -20,6 +20,12 @@ Jasny motyw „Soft Alabaster” w stylu iOS. W **Plan → Ustawienia → Wyglą
 
 > Jeśli po aktualizacji do jasnego wyglądu zegar i bateria u góry ekranu są białe i niewidoczne, iOS zapamiętał styl paska statusu z chwili instalacji. Wtedy: **eksport kopii → usuń ikonę → dodaj ponownie z Safari → import kopii**. Bez eksportu usunięcie ikony skasuje dane.
 
+## Plan treningowy
+
+Domyślny plan to 4 dni z pliku „Plan treningowy.pdf”: Upper 1, Lower + brzuch, Upper 2, Upper 3 + brzuch. Każde ćwiczenie ma docelowy RIR kolejnych serii (podpowiedź w polu RIR) i własną przerwę (timer startuje z nią po zaliczeniu serii). Wskazówki z planu widać w podglądzie przed startem.
+
+Gotowy plan wczytasz w **Plan → Gotowe plany**. Wczytanie zastępuje listę treningów, a historia zostaje; ćwiczenia o tej samej nazwie zachowują swoje wyniki. RIR i przerwę każdego ćwiczenia zmienisz w edytorze treningu.
+
 ## Kopia zapasowa
 
 Zakładka **Plan → Kopia zapasowa**:

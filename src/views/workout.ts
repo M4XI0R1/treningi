@@ -23,6 +23,7 @@ import {
   W,
   clamp,
   fmtClock,
+  goalLine,
   fmtDuration,
   fmtInput,
   fmtKg,
@@ -323,12 +324,20 @@ function planPreview(plan: Plan, isNext: boolean, lastDone: number | undefined) 
               h(
                 'li',
                 null,
-                h('span', { class: 'row-name' }, getExercise(pe.exerciseId).name),
+                h(
+                  'span',
+                  { class: 'row-name' },
+                  getExercise(pe.exerciseId).name,
+                  goalLine(pe.rir, pe.rest) && h('small', { class: 'row-goal num' }, goalLine(pe.rir, pe.rest)),
+                ),
                 h('span', { class: 'row-target' }, `${pe.sets} × ${pe.repsMin === pe.repsMax ? pe.repsMin : `${pe.repsMin}–${pe.repsMax}`}`),
               ),
             ),
           )
         : h('p', { class: 'sheet-text' }, 'Ten trening nie ma jeszcze ćwiczeń. Dodasz je w trakcie.'),
+      plan.note
+        ? h('div', { class: 'card note-box' }, h('p', { class: 'sheet-eyebrow' }, 'Wskazówki'), h('p', null, plan.note))
+        : null,
       h(
         'button',
         {
@@ -359,6 +368,8 @@ function startWorkout(plan: Plan | null) {
       id: uid(),
       exerciseId: pe.exerciseId,
       target: `${pe.sets} × ${pe.repsMin === pe.repsMax ? pe.repsMin : `${pe.repsMin}–${pe.repsMax}`}`,
+      rir: pe.rir,
+      rest: pe.rest,
       sets: Array.from({ length: pe.sets }, emptySet),
     })),
   };
@@ -419,7 +430,7 @@ function renderActive(root: HTMLElement, draft: Draft) {
           'div',
           { class: 'workout-title-row' },
           h('h1', { class: 'workout-title' }, draft.name),
-          h('span', { class: `cat-dot cat-${cat}`, 'aria-hidden': 'true' }),
+          h('span', { class: `cat-dot cat-${cat.color}`, 'aria-hidden': 'true' }),
         ),
         h('p', { class: 'workout-sub' }, time, stats),
       ),
@@ -480,6 +491,15 @@ function hintFor(prev: SetEntry[] | null, we: WorkoutExercise, index: number): S
   return prevSame[prevSame.length - 1] ?? null;
 }
 
+/** Docelowy RIR dla serii z planu („2/1/0–1” → seria 3: „0–1”). Rozgrzewki nie mają celu. */
+function targetRir(we: WorkoutExercise, index: number): string | null {
+  const set = we.sets[index];
+  if (!we.rir || !set || set.warmup) return null;
+  const parts = we.rir.split('/').map((x) => x.trim()).filter(Boolean);
+  const nth = we.sets.slice(0, index).filter((s) => !s.warmup).length;
+  return parts[nth] ?? parts[parts.length - 1] ?? null;
+}
+
 function exerciseCard(ctx: CardCtx, we: WorkoutExercise): HTMLElement {
   const ex = getExercise(we.exerciseId);
   const prev = lastSets(we.exerciseId);
@@ -496,7 +516,16 @@ function exerciseCard(ctx: CardCtx, we: WorkoutExercise): HTMLElement {
   let workNo = 0;
   we.sets.forEach((set, i) => {
     if (!set.warmup) workNo++;
-    const [row, pr, update] = setRow(ctx, we, set, set.warmup ? 'R' : String(workNo), () => hintFor(prev, we, i), prs.has(set.id), refreshHints);
+    const [row, pr, update] = setRow(
+      ctx,
+      we,
+      set,
+      set.warmup ? 'R' : String(workNo),
+      () => hintFor(prev, we, i),
+      () => targetRir(we, we.sets.indexOf(set)),
+      prs.has(set.id),
+      refreshHints,
+    );
     updaters.push(update);
     rows.append(row, pr);
   });
@@ -511,7 +540,8 @@ function exerciseCard(ctx: CardCtx, we: WorkoutExercise): HTMLElement {
         'div',
         { class: 'ex-head-text' },
         h('h2', { class: 'ex-name' }, ex.name),
-        h('span', { class: `ex-chip-muscle cat-${ctx.cat}` }, [ex.muscle, we.target].filter(Boolean).join(' · ')),
+        h('span', { class: `ex-chip-muscle cat-${ctx.cat.color}` }, [ex.muscle, we.target].filter(Boolean).join(' · ')),
+        goalLine(we.rir, we.rest) && h('p', { class: 'ex-goal num' }, goalLine(we.rir, we.rest)),
       ),
       h(
         'button',
@@ -576,6 +606,7 @@ function setRow(
   set: SetEntry,
   label: string,
   getHint: () => SetEntry | null,
+  getTargetRir: () => string | null,
   isPR: boolean,
   refreshHints: () => void,
 ): [HTMLElement, HTMLElement, () => void] {
@@ -652,7 +683,7 @@ function setRow(
     mode: 'numeric',
     max: LIMITS.rir,
     step: 1,
-    placeholder: hint?.rir != null ? String(hint.rir) : '–',
+    placeholder: getTargetRir() ?? (hint?.rir != null ? String(hint.rir) : '–'),
     aria: 'RIR',
     maxlength: 2,
   });
@@ -699,7 +730,7 @@ function setRow(
       kg.value = fmtInput(set.weight);
       reps.value = String(set.reps);
       set.done = true;
-      startRest();
+      startRest(we.rest);
     } else {
       set.done = false;
     }
@@ -721,7 +752,7 @@ function setRow(
     const h2 = getHint();
     kg.placeholder = h2?.weight != null ? fmtNum(h2.weight) : 'kg';
     reps.placeholder = h2?.reps != null ? String(h2.reps) : 'powt.';
-    rir.placeholder = h2?.rir != null ? String(h2.rir) : '–';
+    rir.placeholder = getTargetRir() ?? (h2?.rir != null ? String(h2.rir) : '–');
   };
   const pr = h(
     'div',
@@ -1052,7 +1083,14 @@ async function finishFlow(draft: Draft) {
     endedAt,
     note: draft.note.trim(),
     exercises: draft.exercises
-      .map((e) => ({ id: e.id, exerciseId: e.exerciseId, target: e.target, sets: e.sets.filter((s) => s.done) }))
+      .map((e) => ({
+        id: e.id,
+        exerciseId: e.exerciseId,
+        target: e.target,
+        rir: e.rir,
+        rest: e.rest,
+        sets: e.sets.filter((s) => s.done),
+      }))
       .filter((e) => e.sets.length > 0),
   };
   skipRest();
