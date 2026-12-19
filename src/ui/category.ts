@@ -3,12 +3,18 @@ import type { Plan } from '../types';
 import { h, icon } from '../util';
 
 /**
- * Kategoria planu = kolor i ikona (Push ↑, Pull ↓, Upper hantle, Lower piorun).
- * Najpierw po nazwie, potem po pozycji w rotacji, więc własne plany też dostają spójny kolor.
+ * Wygląd planu: kolor (cat-push/pull/upper/lower/none) i ikona.
+ * Ikona wynika z nazwy (Push ↑, Pull ↓, Upper hantle, Lower piorun).
+ * Kolor też z nazwy, chyba że kilka planów dostałoby ten sam: wtedy kolory
+ * idą po kolei w rotacji, żeby każdy dzień był rozpoznawalny (np. Upper 1/2/3).
  */
-export type Category = 'push' | 'pull' | 'upper' | 'lower' | 'none';
+export type CatColor = 'push' | 'pull' | 'upper' | 'lower' | 'none';
+export interface Category {
+  color: CatColor;
+  icon: string;
+}
 
-const ICON: Record<Category, string> = {
+const ICON: Record<CatColor, string> = {
   push: 'arrowUp',
   pull: 'arrowDown',
   upper: 'dumbbell',
@@ -16,16 +22,35 @@ const ICON: Record<Category, string> = {
   none: 'star',
 };
 
-const ORDER: Category[] = ['push', 'pull', 'upper', 'lower'];
+const ORDER: CatColor[] = ['upper', 'pull', 'lower', 'push'];
 
-export function categoryOf(planId: string | null | undefined, name = ''): Category {
+function keyword(name: string): CatColor | null {
   const n = name.toLocaleLowerCase('pl-PL');
   if (/push|pchan/.test(n)) return 'push';
   if (/pull|ciąg/.test(n)) return 'pull';
   if (/upper|gór/.test(n)) return 'upper';
   if (/lower|dół|dol|nogi|leg/.test(n)) return 'lower';
-  const idx = planId ? state.plans.findIndex((p) => p.id === planId) : -1;
-  return idx >= 0 ? ORDER[idx % ORDER.length] : 'none';
+  return null;
+}
+
+let cache: { key: string; byPlan: Map<string, CatColor> } | null = null;
+
+function planColors(): Map<string, CatColor> {
+  const key = state.plans.map((p) => `${p.id}:${p.name}`).join('|');
+  if (cache?.key === key) return cache.byPlan;
+  const kws = state.plans.map((p) => keyword(p.name));
+  const unique = kws.every((k, i) => k !== null && kws.indexOf(k) === i);
+  const byPlan = new Map<string, CatColor>(
+    state.plans.map((p, i) => [p.id, unique ? kws[i]! : ORDER[i % ORDER.length]]),
+  );
+  cache = { key, byPlan };
+  return byPlan;
+}
+
+export function categoryOf(planId: string | null | undefined, name = ''): Category {
+  const kw = keyword(name);
+  const color = (planId && planColors().get(planId)) || kw || 'none';
+  return { color, icon: ICON[kw ?? color] };
 }
 
 export function planCategory(plan: Plan): Category {
@@ -33,5 +58,9 @@ export function planCategory(plan: Plan): Category {
 }
 
 export function catBadge(cat: Category, size: 'sm' | 'md' | 'lg' = 'md') {
-  return h('span', { class: `cat-badge cat-${cat} cat-badge-${size}`, 'aria-hidden': 'true' }, icon(ICON[cat], size === 'sm' ? 18 : 20));
+  return h(
+    'span',
+    { class: `cat-badge cat-${cat.color} cat-badge-${size}`, 'aria-hidden': 'true' },
+    icon(cat.icon, size === 'sm' ? 18 : 20),
+  );
 }
